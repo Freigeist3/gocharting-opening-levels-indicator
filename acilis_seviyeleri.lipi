@@ -1,0 +1,118 @@
+//@lipi=2
+indicator("Açılış Seviyeleri (DO WO MO PDO PWO PMO)", shorttitle="Açılışlar", overlay=true)
+
+// ---------- Ayarlar ----------
+showDO = input.bool(true, "DO - Günlük açılış", group="Güncel açılışlar", inline="do")
+colDO = input.color(color.blue, "Renk", group="Güncel açılışlar", inline="do")
+showWO = input.bool(true, "WO - Haftalık açılış", group="Güncel açılışlar", inline="wo")
+colWO = input.color(color.orange, "Renk", group="Güncel açılışlar", inline="wo")
+showMO = input.bool(true, "MO - Aylık açılış", group="Güncel açılışlar", inline="mo")
+colMO = input.color(color.red, "Renk", group="Güncel açılışlar", inline="mo")
+
+showPDO = input.bool(true, "PDO - Önceki gün açılışı", group="Önceki açılışlar")
+showPWO = input.bool(true, "PWO - Önceki hafta açılışı", group="Önceki açılışlar")
+showPMO = input.bool(true, "PMO - Önceki ay açılışı", group="Önceki açılışlar")
+
+showPDHL = input.bool(false, "PDH / PDL - Önceki gün", group="Önceki yüksek / düşük")
+showPWHL = input.bool(false, "PWH / PWL - Önceki hafta", group="Önceki yüksek / düşük")
+showPMHL = input.bool(false, "PMH / PML - Önceki ay", group="Önceki yüksek / düşük")
+
+lineWidth = input.int(1, "Çizgi kalınlığı", minval=1, maxval=5, group="Görünüm")
+labelGap = input.int(10, "Etiket uzaklığı (bar)", minval=1, maxval=100, group="Görünüm")
+showPrice = input.bool(true, "Etikette fiyatı göster", group="Görünüm")
+
+// ---------- Dönem takibi ----------
+// Dönen değerler: açılış, başlangıç barı, önceki açılış, önceki yüksek, önceki düşük, önceki başlangıç barı
+func trackPeriod(bool isNew) {
+    static float curOpen = na
+    static float curHigh = na
+    static float curLow = na
+    static int curStart = na
+    static float prevOpen = na
+    static float prevHigh = na
+    static float prevLow = na
+    static int prevStart = na
+    if isNew {
+        prevOpen := curOpen
+        prevHigh := curHigh
+        prevLow := curLow
+        prevStart := curStart
+        curOpen := open
+        curHigh := high
+        curLow := low
+        curStart := bar_index
+    } else {
+        curHigh := math.max(curHigh, high)
+        curLow := math.min(curLow, low)
+    }
+    return [curOpen, curStart, prevOpen, prevHigh, prevLow, prevStart]
+}
+
+// İlk bar sayılmaz: grafik dönemin ortasında başlıyorsa açılış yanlış olurdu
+newDay = interval.change("1D") and bar_index > 0
+newWeek = interval.change("1W") and bar_index > 0
+newMonth = interval.change("1M") and bar_index > 0
+
+[dOpen, dStart, pdOpen, pdHigh, pdLow, pdStart] = trackPeriod(newDay)
+[wOpen, wStart, pwOpen, pwHigh, pwLow, pwStart] = trackPeriod(newWeek)
+[mOpen, mStart, pmOpen, pmHigh, pmLow, pmStart] = trackPeriod(newMonth)
+
+// ---------- Çizim ----------
+func drawLevel(bool isOn, int startBar, float price, string tag, color col, string lineStyle) {
+    static line levelLine = na
+    static label levelLabel = na
+    if barstate.islast {
+        line.delete(levelLine)
+        label.delete(levelLabel)
+        if isOn and not na(price) and not na(startBar) {
+            string note = showPrice ? tag + "  " + str.tostring(price, format.mintick) : tag
+            levelLine := line.new(startBar, price, bar_index + labelGap, price, color=col, style=lineStyle, width=lineWidth)
+            levelLabel := label.new(bar_index + labelGap, price, text=note, color=col, style=label.style_label_left, textcolor=color.white, size=size.small)
+        }
+    }
+}
+
+// Aynı fiyata düşen güncel açılışlar tek etikette birleşir (ör. pazartesi DO = WO)
+bool dEqW = showDO and showWO and dOpen == wOpen ? true : false
+bool dEqM = showDO and showMO and dOpen == mOpen ? true : false
+bool wEqM = showWO and showMO and wOpen == mOpen ? true : false
+string tagWO = dEqW ? "DO/WO" : "WO"
+string tagMO = wEqM ? (dEqM ? "DO/WO/MO" : "WO/MO") : (dEqM ? "DO/MO" : "MO")
+
+drawLevel(showDO and not dEqW and not dEqM, dStart, dOpen, "DO", colDO, line.style_solid)
+drawLevel(showWO and not wEqM, wStart, wOpen, tagWO, colWO, line.style_solid)
+drawLevel(showMO, mStart, mOpen, tagMO, colMO, line.style_solid)
+
+drawLevel(showPDO, pdStart, pdOpen, "PDO", colDO, line.style_dashed)
+drawLevel(showPWO, pwStart, pwOpen, "PWO", colWO, line.style_dashed)
+drawLevel(showPMO, pmStart, pmOpen, "PMO", colMO, line.style_dashed)
+
+drawLevel(showPDHL, pdStart, pdHigh, "PDH", colDO, line.style_dotted)
+drawLevel(showPDHL, pdStart, pdLow, "PDL", colDO, line.style_dotted)
+drawLevel(showPWHL, pwStart, pwHigh, "PWH", colWO, line.style_dotted)
+drawLevel(showPWHL, pwStart, pwLow, "PWL", colWO, line.style_dotted)
+drawLevel(showPMHL, pmStart, pmHigh, "PMH", colMO, line.style_dotted)
+drawLevel(showPMHL, pmStart, pmLow, "PML", colMO, line.style_dotted)
+
+// ---------- Yetersiz geçmiş uyarısı ----------
+string missing = ""
+if showMO and na(mOpen) {
+    missing += " MO"
+}
+if (showPMO or showPMHL) and na(pmOpen) {
+    missing += " PMO"
+}
+if showWO and na(wOpen) {
+    missing += " WO"
+}
+if (showPWO or showPWHL) and na(pwOpen) {
+    missing += " PWO"
+}
+static table warnTable = na
+if barstate.islast {
+    table.delete(warnTable)
+    if missing != "" {
+        warnTable := table.new(position.bottom_right, 1, 1, bgcolor=color.gray)
+        table.cell(warnTable, 0, 0, text="Geçmiş veri yetersiz:" + missing, textcolor=color.white, size=size.small)
+    }
+}
